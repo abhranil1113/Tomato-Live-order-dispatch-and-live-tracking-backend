@@ -183,33 +183,31 @@ def update_order_status(
             offer.responded_at = now
 
     db.add(OrderStatusHistory(order_id=order.id, from_status=old_status, to_status=target, actor_id=user.id))
+    _event_map = {
+        "ACCEPTED": "ORDER_ACCEPTED",
+        "READY": "ORDER_READY",
+        "PICKED_UP": "DELIVERY_PICKED_UP",
+        "DELIVERED": "ORDER_DELIVERED",
+        "CANCELLED": "ORDER_CANCELLED",
+    }
+    if target in _event_map:
+        enqueue_outbox(db, "notification", {
+            "user_id": order.customer_id,
+            "order_id": order.id,
+            "event_type": _event_map[target],
+            "idempotency_key": f"notif:status:{order.id}:{target}",
+            "payload": {"from": old_status, "status": target},
+        })
     db.commit()
     db.refresh(order)
     event = {"type": "order.status", "order_id": order.id, "from": old_status, "status": target, "at": now.isoformat()}
     publish_order_event(order.id, event)
-    try:
-        from app.services.notifications import create_notification
-        from app.services.scheduler import cancel_order_reminders
-
-        event_map = {
-            "ACCEPTED": "ORDER_ACCEPTED",
-            "READY": "ORDER_READY",
-            "PICKED_UP": "DELIVERY_PICKED_UP",
-            "DELIVERED": "ORDER_DELIVERED",
-            "CANCELLED": "ORDER_CANCELLED",
-        }
-        notif_event = event_map.get(target)
-        if notif_event:
-            create_notification(
-                db, user_id=order.customer_id, order_id=order.id,
-                event_type=notif_event,
-                idempotency_key=f"notif:status:{order.id}:{target}",
-                payload={"from": old_status, "status": target},
-            )
-        if target in {"DELIVERED", "CANCELLED"}:
+    if target in {"DELIVERED", "CANCELLED"}:
+        try:
+            from app.services.scheduler import cancel_order_reminders
             cancel_order_reminders(db, order.id)
-    except Exception:
-        logger.exception("Notification/reminder update failed for order=%s status=%s", order.id, target)
+        except Exception:
+            logger.exception("Reminder cancellation failed for order=%s status=%s", order.id, target)
     return build_order_snapshot(db, order)
 
 

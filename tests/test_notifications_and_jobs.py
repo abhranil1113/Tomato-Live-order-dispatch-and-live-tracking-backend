@@ -191,3 +191,34 @@ def test_cleanup_old_notifications_respects_retention_and_batch():
         remaining = {n.id for n in db.scalars(select(Notification)).all()}
         assert "n-fresh" in remaining
         assert len(remaining) == 2
+
+
+def test_outbox_relay_persists_notification_idempotently():
+    from app.models import OutboxEvent
+    from app.services.queue import relay_outbox
+
+    factory = _make_sqlite_session()
+    with factory() as db:
+        _seed_order(db)
+        db.add(OutboxEvent(
+            topic="notification",
+            payload={
+                "user_id": "cust-1",
+                "order_id": "order-1",
+                "event_type": "ORDER_ACCEPTED",
+                "idempotency_key": "notif:status:order-1:ACCEPTED",
+                "payload": {"from": "PLACED", "status": "ACCEPTED"},
+            },
+        ))
+        db.commit()
+
+    with patch("app.services.queue.SessionLocal", factory), \
+         patch("app.services.queue.get_redis"), \
+         patch("app.services.notifications.publish_notification_event"):
+        processed = relay_outbox(batch_size=10)
+    assert processed == 1
+
+    with factory() as db:
+        notifs = db.scalars(select(Notification)).all()
+        assert len(notifs) == 1
+        assert notifs[0].event_type == "ORDER_ACCEPTED"

@@ -24,6 +24,30 @@ def relay_outbox(batch_size: int = 100) -> int:
             return 0
         client = get_redis()
         for event in events:
+            if event.topic == "notification":
+                # Persist notification directly in PostgreSQL so a Redis outage
+                # never delays or loses durable in-app notifications.
+                from app.services.notifications import create_notification
+
+                p = event.payload
+                try:
+                    create_notification(
+                        db,
+                        user_id=p["user_id"],
+                        order_id=p.get("order_id"),
+                        event_type=p["event_type"],
+                        idempotency_key=p["idempotency_key"],
+                        title=p.get("title"),
+                        message=p.get("message"),
+                        payload=p.get("payload") or {},
+                        publish=True,
+                    )
+                except Exception:
+                    db.rollback()
+                    raise
+                event.published_at = datetime.now(timezone.utc)
+                published += 1
+                continue
             message = json.dumps({"kind": event.topic, **event.payload}, separators=(",", ":"))
             try:
                 client.lpush(key("jobs:queue"), message)

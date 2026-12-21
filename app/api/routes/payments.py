@@ -64,22 +64,20 @@ async def mock_payment_webhook(request: Request, x_signature: str | None = Heade
         payment.updated_at = now
         order.payment_status = "REFUND_REQUIRED"
         order.updated_at = now
+        from app.services.common import enqueue_outbox
+        enqueue_outbox(db, "notification", {
+            "user_id": order.customer_id,
+            "order_id": order.id,
+            "event_type": "PAYMENT_REFUND_REQUIRED",
+            "idempotency_key": f"notif:refund:{order.id}:{event_id}",
+            "payload": {"event_id": event_id},
+        })
         try:
             db.commit()
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="Webhook event has already been processed") from exc
         publish_order_event(order.id, {"type": "payment.refund_required", "order_id": order.id})
-        try:
-            from app.services.notifications import create_notification
-            create_notification(
-                db, user_id=order.customer_id, order_id=order.id,
-                event_type="PAYMENT_REFUND_REQUIRED",
-                idempotency_key=f"notif:refund:{order.id}:{event_id}",
-                payload={"event_id": event_id},
-            )
-        except Exception:
-            logger.exception("Notification failed for refund-required order=%s event=%s", order.id, event_id)
         return {
             "received": True,
             "event_id": event_id,
@@ -94,22 +92,20 @@ async def mock_payment_webhook(request: Request, x_signature: str | None = Heade
     payment.updated_at = now
     order.payment_status = "SUCCEEDED"
     order.updated_at = now
+    from app.services.common import enqueue_outbox
+    enqueue_outbox(db, "notification", {
+        "user_id": order.customer_id,
+        "order_id": order.id,
+        "event_type": "PAYMENT_SUCCEEDED",
+        "idempotency_key": f"notif:paid:{order.id}:{event_id}",
+        "payload": {"event_id": event_id},
+    })
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Webhook event has already been processed") from exc
     publish_order_event(order.id, {"type": "payment.succeeded", "order_id": order.id})
-    try:
-        from app.services.notifications import create_notification
-        create_notification(
-            db, user_id=order.customer_id, order_id=order.id,
-            event_type="PAYMENT_SUCCEEDED",
-            idempotency_key=f"notif:paid:{order.id}:{event_id}",
-            payload={"event_id": event_id},
-        )
-    except Exception:
-        logger.exception("Notification failed for payment succeeded order=%s event=%s", order.id, event_id)
     return {"received": True, "event_id": event_id, "payment_status": "SUCCEEDED", "order_status": order.status}
 
 
