@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/tomato_live"
     db_pool_size: int = 5
     db_max_overflow: int = 2
+    db_pool_timeout: int = 30
+    db_pool_recycle: int = 1800
     redis_url: str = "redis://localhost:6379/0"
     redis_key_prefix: str = "tomato_live"
 
@@ -66,6 +68,18 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @model_validator(mode="after")
+    def validate_pool_settings(self):
+        if self.db_pool_size <= 0:
+            raise ValueError("DB_POOL_SIZE must be positive")
+        if self.db_max_overflow < 0:
+            raise ValueError("DB_MAX_OVERFLOW must be non-negative")
+        if self.db_pool_timeout <= 0:
+            raise ValueError("DB_POOL_TIMEOUT must be positive")
+        if self.db_pool_recycle <= 0:
+            raise ValueError("DB_POOL_RECYCLE must be positive")
+        return self
 
     @model_validator(mode="after")
     def validate_production_secrets(self):
