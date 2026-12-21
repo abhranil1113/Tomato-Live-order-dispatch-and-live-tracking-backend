@@ -17,7 +17,7 @@ class LoginIn(BaseModel):
 
 class UserOut(BaseModel):
     id: str
-    email: EmailStr
+    email: str
     full_name: str
     role: str
 

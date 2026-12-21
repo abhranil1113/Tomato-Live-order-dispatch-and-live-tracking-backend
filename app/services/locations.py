@@ -14,7 +14,7 @@ def ingest_rider_location(db: Session, rider_id: str, lat: float, lng: float, he
     client = get_redis()
     try:
         pipe = client.pipeline(transaction=True)
-        pipe.geoadd(key("riders:geo"), {rider_id: (lng, lat)})
+        pipe.geoadd(key("riders:geo"), (lng, lat, rider_id))
         pipe.zadd(key("riders:last_seen"), {rider_id: now.timestamp()})
         pipe.hset(
             key(f"rider:location:{rider_id}"),
