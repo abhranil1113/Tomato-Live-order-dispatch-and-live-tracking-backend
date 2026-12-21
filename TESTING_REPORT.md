@@ -124,3 +124,41 @@
   1. Rotate the Upstash Redis token that was shared in chat during debugging.
   2. Push your local commits/changes to your public GitHub repository.
   3. Optionally run `tests/integration/test_dispatch_races.py` against a disposable PostgreSQL DB and `scripts/simulate_load.py` on a non-free-tier Redis instance.
+
+---
+
+## Phase 2 — Advanced Verification
+
+### 1. Python Environment Check
+- Command: `py -0p`
+- Result: No Python 3.12 or 3.13 interpreter installed on this machine (active interpreter remains `Python 3.10.0`).
+- Status: **BLOCKED** for Python 3.12/3.13 venv creation. `pyproject.toml` was **not** modified.
+
+### 2. New Automated Tests Executed
+Command:
+```powershell
+python -m pytest tests/test_common.py tests/test_payments.py tests/test_state_machine.py tests/test_readiness_and_auth.py tests/test_locations_offline.py tests/test_tracking_eta.py -v
+```
+Result: **`18 passed in 1.98s`** (**PASS**)
+
+New tests added:
+- `tests/test_locations_offline.py` (**PASS**):
+  - `test_cleanup_offline_riders_removes_only_stale_ids` — verifies worker `cleanup_offline_riders()` removes stale rider IDs from `riders:last_seen`, `riders:geo`, and `rider:location:{id}`.
+  - `test_cleanup_offline_riders_noop_when_all_fresh` — verifies no Redis pipeline is run when no riders are stale.
+  - `test_get_rider_location_returns_none_after_60_seconds` — verifies riders silent > 60s are treated as offline.
+  - `test_get_rider_location_returns_data_when_fresh` — verifies fresh rider location payloads are returned accurately.
+- `tests/test_tracking_eta.py` (**PASS**):
+  - `test_eta_decreases_as_rider_moves_closer` — verifies `build_order_snapshot()` recalculates a smaller `eta_minutes` as the rider moves closer to the delivery point (Haversine at 20 km/h + 4-min buffer).
+
+### 3. Blocked / Not Executed Items (Phase 2)
+| Item | Status | Exact Reason & How to Run |
+|---|---|---|
+| **G1** `tests/integration/test_dispatch_races.py` (Tests A–G) | **BLOCKED** | No disposable `TEST_DATABASE_URL` configured. Deliberately not executed against the development database. Run with: `$env:TEST_DATABASE_URL="postgresql+psycopg://..."; python -m pytest tests/integration/test_dispatch_races.py -v` |
+| **G2** `scripts/simulate_load.py` (200 orders, 100 riders) | **BLOCKED** | Deliberately not executed against Upstash free-tier Redis to avoid exhausting command quotas. Point at a disposable local/test Redis + disposable PostgreSQL before running. |
+| **M5** Live multi-ping SSE integration test | **NOT TESTED** | Initial SSE event + `: keep-alive` verified in Phase 1; ETA calculation verified deterministically in `tests/test_tracking_eta.py`. Continuous multi-ping live stream requires a dedicated test run. |
+| **Python 3.12+ venv** | **BLOCKED** | Only `Python 3.10.0` is installed on this host. |
+
+### 4. Files Added in Phase 2
+- `tests/test_locations_offline.py`
+- `tests/test_tracking_eta.py`
+- `TESTING_REPORT.md` (updated with Phase 2 section)
