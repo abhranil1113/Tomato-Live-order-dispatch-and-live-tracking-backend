@@ -10,8 +10,9 @@ from app.models import OutboxEvent
 
 
 def relay_outbox(batch_size: int = 100) -> int:
-    """Publish committed outbox rows to Redis. Consumers are idempotent."""
+    """Publish committed outbox rows to Redis or persist notifications atomically."""
     published = 0
+    to_publish_pubsub: list[tuple[str, dict]] = []
     with SessionLocal() as db:
         events = db.scalars(
             select(OutboxEvent)
@@ -25,28 +26,27 @@ def relay_outbox(batch_size: int = 100) -> int:
         client = get_redis()
         for event in events:
             if event.topic == "notification":
-                # Persist notification directly in PostgreSQL so a Redis outage
-                # never delays or loses durable in-app notifications.
-                from app.services.notifications import create_notification
+                # Persist notification in the SAME DB transaction as published_at
+                # and publish Redis Pub/Sub only after commit.
+                from app.services.notifications import create_notification, serialize_notification
 
                 p = event.payload
-                try:
-                    create_notification(
-                        db,
-                        user_id=p["user_id"],
-                        order_id=p.get("order_id"),
-                        event_type=p["event_type"],
-                        idempotency_key=p["idempotency_key"],
-                        title=p.get("title"),
-                        message=p.get("message"),
-                        payload=p.get("payload") or {},
-                        publish=True,
-                    )
-                except Exception:
-                    db.rollback()
-                    raise
+                notif, created = create_notification(
+                    db,
+                    user_id=p["user_id"],
+                    order_id=p.get("order_id"),
+                    event_type=p["event_type"],
+                    idempotency_key=p["idempotency_key"],
+                    title=p.get("title"),
+                    message=p.get("message"),
+                    payload=p.get("payload") or {},
+                    publish=False,
+                    commit=False,
+                )
                 event.published_at = datetime.now(timezone.utc)
                 published += 1
+                if created:
+                    to_publish_pubsub.append((p["user_id"], serialize_notification(notif)))
                 continue
             message = json.dumps({"kind": event.topic, **event.payload}, separators=(",", ":"))
             try:
@@ -58,6 +58,11 @@ def relay_outbox(batch_size: int = 100) -> int:
             event.published_at = datetime.now(timezone.utc)
             published += 1
         db.commit()
+
+    if to_publish_pubsub:
+        from app.services.notifications import publish_notification_event
+        for user_id, payload in to_publish_pubsub:
+            publish_notification_event(user_id, payload)
     return published
 
 

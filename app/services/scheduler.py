@@ -22,8 +22,13 @@ def schedule_rider_reminders(
     customer_id: str,
     rider_id: str,
     assigned_at: datetime,
+    commit: bool = True,
 ) -> list[ScheduledJob]:
-    """Schedule configurable elapsed-time reminder notifications after rider assignment."""
+    """Schedule configurable elapsed-time reminder notifications after rider assignment.
+
+    When commit=False, callers keep all reminder jobs in the same DB transaction
+    as the rider assignment and notification outbox events.
+    """
     created: list[ScheduledJob] = []
     for offset_minutes in settings.reminder_minute_offsets:
         idem_key = f"reminder:{order_id}:{assigned_at.isoformat()}:{offset_minutes}m"
@@ -43,13 +48,15 @@ def schedule_rider_reminders(
             max_attempts=settings.notification_max_retries,
             idempotency_key=idem_key,
         )
-        db.add(job)
         try:
-            db.flush()
+            with db.begin_nested():
+                db.add(job)
+                db.flush()
             created.append(job)
         except IntegrityError:
-            db.rollback()
-    db.commit()
+            continue
+    if commit:
+        db.commit()
     return created
 
 

@@ -55,22 +55,35 @@ def stream_notifications(
     def _replay_since(cursor_id: str | None) -> list[Notification]:
         if not cursor_id:
             return []
+        collected: list[Notification] = []
+        current_id = cursor_id
         with SessionLocal() as db:
-            cursor = db.get(Notification, cursor_id)
+            cursor = db.get(Notification, current_id)
             if not cursor or cursor.user_id != user_id:
                 return []
-            return db.scalars(
-                select(Notification)
-                .where(
-                    Notification.user_id == user_id,
-                    (Notification.created_at > cursor.created_at)
-                    | ((Notification.created_at == cursor.created_at) & (Notification.id > cursor.id)),
-                )
-                .order_by(Notification.created_at.asc(), Notification.id.asc())
-                .limit(50)
-            ).all()
+            cursor_ts = cursor.created_at
+            while True:
+                batch = db.scalars(
+                    select(Notification)
+                    .where(
+                        Notification.user_id == user_id,
+                        (Notification.created_at > cursor_ts)
+                        | ((Notification.created_at == cursor_ts) & (Notification.id > current_id)),
+                    )
+                    .order_by(Notification.created_at.asc(), Notification.id.asc())
+                    .limit(50)
+                ).all()
+                if not batch:
+                    break
+                collected.extend(batch)
+                last = batch[-1]
+                cursor_ts, current_id = last.created_at, last.id
+                if len(batch) < 50:
+                    break
+        return collected
 
     def event_stream():
+        seen_ids: set[str] = set()
         pubsub = None
         try:
             pubsub = get_redis().pubsub(ignore_subscribe_messages=True)
@@ -80,6 +93,9 @@ def stream_notifications(
         try:
             yield ": connected\n\n"
             for missed in _replay_since(last_event_id):
+                if missed.id in seen_ids:
+                    continue
+                seen_ids.add(missed.id)
                 payload = json.dumps({"type": "notification.created", "data": serialize_notification(missed)}, default=str)
                 yield f"id: {missed.id}\nevent: notification.created\ndata: {payload}\n\n"
             for _ in range(25):
@@ -92,6 +108,10 @@ def stream_notifications(
                                 event_id = json.loads(raw).get("data", {}).get("id", "")
                             except Exception:
                                 event_id = ""
+                            if event_id and event_id in seen_ids:
+                                continue
+                            if event_id:
+                                seen_ids.add(event_id)
                             yield f"id: {event_id}\nevent: notification.created\ndata: {raw}\n\n"
                             continue
                     except Exception:

@@ -61,8 +61,13 @@ def create_notification(
     message: str | None = None,
     payload: dict | None = None,
     publish: bool = True,
+    commit: bool = True,
 ) -> tuple[Notification, bool]:
-    """Persist a notification idempotently. Returns (notification, created)."""
+    """Persist a notification idempotently. Returns (notification, created).
+
+    When commit=False, uses a savepoint + flush so the caller retains control
+    of the outer transaction (e.g., transactional outbox relay).
+    """
     existing = db.scalar(select(Notification).where(Notification.idempotency_key == idempotency_key))
     if existing:
         return existing, False
@@ -78,6 +83,18 @@ def create_notification(
         is_read=False,
         idempotency_key=idempotency_key,
     )
+    if not commit:
+        try:
+            with db.begin_nested():
+                db.add(notification)
+                db.flush()
+            return notification, True
+        except IntegrityError:
+            existing = db.scalar(select(Notification).where(Notification.idempotency_key == idempotency_key))
+            if existing:
+                return existing, False
+            raise
+
     db.add(notification)
     try:
         db.commit()

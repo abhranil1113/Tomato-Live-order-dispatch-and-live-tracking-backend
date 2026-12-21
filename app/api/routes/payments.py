@@ -198,34 +198,30 @@ async def razorpay_webhook(request: Request, x_razorpay_signature: str | None = 
         payment.updated_at = now
         order.payment_status = "REFUND_REQUIRED"
         order.updated_at = now
+        from app.services.common import enqueue_outbox
+        enqueue_outbox(db, "notification", {
+            "user_id": order.customer_id,
+            "order_id": order.id,
+            "event_type": "PAYMENT_REFUND_REQUIRED",
+            "idempotency_key": f"notif:refund:{order.id}:{event_id}",
+            "payload": {"event_id": event_id},
+        })
         db.commit()
         publish_order_event(order.id, {"type": "payment.refund_required", "order_id": order.id})
-        try:
-            from app.services.notifications import create_notification
-            create_notification(
-                db, user_id=order.customer_id, order_id=order.id,
-                event_type="PAYMENT_REFUND_REQUIRED",
-                idempotency_key=f"notif:refund:{order.id}:{event_id}",
-                payload={"event_id": event_id},
-            )
-        except Exception:
-            logger.exception("Notification failed for Razorpay refund-required order=%s event=%s", order.id, event_id)
         return {"received": True, "order_id": order.id, "payment_status": "REFUND_REQUIRED", "reconciliation": "refund_required"}
     payment.status = "SUCCEEDED"
     payment.provider_payment_id = entity.get("id")
     payment.updated_at = now
     order.payment_status = "SUCCEEDED"
     order.updated_at = now
+    from app.services.common import enqueue_outbox
+    enqueue_outbox(db, "notification", {
+        "user_id": order.customer_id,
+        "order_id": order.id,
+        "event_type": "PAYMENT_SUCCEEDED",
+        "idempotency_key": f"notif:paid:{order.id}:{event_id}",
+        "payload": {"event_id": event_id},
+    })
     db.commit()
     publish_order_event(order.id, {"type": "payment.succeeded", "order_id": order.id})
-    try:
-        from app.services.notifications import create_notification
-        create_notification(
-            db, user_id=order.customer_id, order_id=order.id,
-            event_type="PAYMENT_SUCCEEDED",
-            idempotency_key=f"notif:paid:{order.id}:{event_id}",
-            payload={"event_id": event_id},
-        )
-    except Exception:
-        logger.exception("Notification failed for Razorpay payment succeeded order=%s event=%s", order.id, event_id)
     return {"received": True, "order_id": order.id, "payment_status": "SUCCEEDED"}

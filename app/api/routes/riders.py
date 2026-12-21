@@ -107,6 +107,16 @@ def accept_offer(rider_id: str, offer_id: str, user: User = Depends(get_current_
         "idempotency_key": f"notif:rider_assigned:rider:{order.id}:{offer.id}",
         "payload": {"order_id": order.id, "offer_id": offer.id},
     })
+    from app.services.scheduler import schedule_rider_reminders
+
+    schedule_rider_reminders(
+        db,
+        order_id=order.id,
+        customer_id=order.customer_id,
+        rider_id=rider_id,
+        assigned_at=now,
+        commit=False,
+    )
     db.commit()
     publish_order_event(order.id, {
         "type": "dispatch.offer_accepted",
@@ -115,12 +125,4 @@ def accept_offer(rider_id: str, offer_id: str, user: User = Depends(get_current_
         "offer_id": offer.id,
         "at": now.isoformat(),
     })
-    try:
-        from app.services.scheduler import schedule_rider_reminders
-
-        schedule_rider_reminders(
-            db, order_id=order.id, customer_id=order.customer_id, rider_id=rider_id, assigned_at=now,
-        )
-    except Exception:
-        logger.exception("Reminder scheduling failed for order=%s offer=%s rider=%s", order.id, offer.id, rider_id)
     return {"message": "Offer accepted", "offer_id": offer.id, "order_id": order.id, "rider_id": rider_id, "order_status": order.status}
