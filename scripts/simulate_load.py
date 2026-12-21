@@ -35,7 +35,7 @@ def signed_header(event: dict, secret: str) -> tuple[str, str]:
 async def main(args):
     base_url = args.base_url.rstrip("/")
     near = {"lat": args.lat, "lng": args.lng}
-    async with httpx.AsyncClient(base_url=base_url, timeout=30) as client:
+    async with httpx.AsyncClient(base_url=base_url, timeout=60) as client:
         actors = await request(
             client,
             "POST",
@@ -54,6 +54,7 @@ async def main(args):
         print(f"Created {len(riders)} riders, {len(customers)} customers, 1 restaurant")
 
         stop_at = time.monotonic() + args.duration_seconds
+        ping_sem = asyncio.Semaphore(max(1, min(args.concurrency, 4)))
         async def move_riders():
             ping_round = 0
             while time.monotonic() < stop_at:
@@ -62,13 +63,14 @@ async def main(args):
                     angle = (index / max(len(riders), 1)) * 2 * math.pi + ping_round * 0.08
                     lat = args.lat + math.sin(angle) * 0.004
                     lng = args.lng + math.cos(angle) * 0.004
-                    await request(
-                        client,
-                        "POST",
-                        f"/api/riders/{rider['id']}/location",
-                        headers={"Authorization": f"Bearer {rider['token']}"},
-                        json={"lat": lat, "lng": lng, "heading": (index * 13 + ping_round * 5) % 360, "speed_kmh": 18 + (index % 12)},
-                    )
+                    async with ping_sem:
+                        await request(
+                            client,
+                            "POST",
+                            f"/api/riders/{rider['id']}/location",
+                            headers={"Authorization": f"Bearer {rider['token']}"},
+                            json={"lat": lat, "lng": lng, "heading": (index * 13 + ping_round * 5) % 360, "speed_kmh": 18 + (index % 12)},
+                        )
                 await asyncio.gather(*(ping(i, rider) for i, rider in enumerate(riders)))
                 await asyncio.sleep(5)
 
