@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import enum
 from uuid import uuid4
 
 from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, JSON, String, UniqueConstraint, text
@@ -17,6 +18,40 @@ class Base(DeclarativeBase):
     pass
 
 
+# --------------------------------------------------------------------------- #
+# Enums (stored as plain String(20) in DB for forward-compatibility)
+# --------------------------------------------------------------------------- #
+class UserRole(str, enum.Enum):
+    CUSTOMER = "customer"
+    RESTAURANT = "restaurant"
+    RIDER = "rider"
+    ADMIN = "admin"
+
+
+class OrderStatus(str, enum.Enum):
+    PLACED = "PLACED"
+    ACCEPTED = "ACCEPTED"
+    READY = "READY"
+    PICKED_UP = "PICKED_UP"
+    DELIVERED = "DELIVERED"
+    CANCELLED = "CANCELLED"
+
+
+class PaymentStatus(str, enum.Enum):
+    PENDING = "PENDING"
+    CREATED = "CREATED"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+
+
+class OfferStatus(str, enum.Enum):
+    PENDING = "PENDING"
+    ACCEPTED = "ACCEPTED"
+    EXPIRED = "EXPIRED"
+    CANCELLED = "CANCELLED"
+    COMPLETED = "COMPLETED"
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -24,7 +59,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True, nullable=False)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[str] = mapped_column(String(20), nullable=False, default="customer", index=True)
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default=UserRole.CUSTOMER.value, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
@@ -72,8 +107,8 @@ class Order(Base):
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     items: Mapped[list] = mapped_column(JSON, nullable=False)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PLACED", index=True)
-    payment_status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING", index=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default=OrderStatus.PLACED.value, index=True)
+    payment_status: Mapped[str] = mapped_column(String(20), nullable=False, default=PaymentStatus.PENDING.value, index=True)
     subtotal_paise: Mapped[int] = mapped_column(BigInteger, nullable=False)
     delivery_fee_paise: Mapped[int] = mapped_column(Integer, nullable=False)
     surge_multiplier: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
@@ -113,7 +148,7 @@ class DispatchOffer(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     order_id: Mapped[str] = mapped_column(String(36), ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True)
     rider_id: Mapped[str] = mapped_column(String(36), ForeignKey("riders.id"), nullable=False, index=True)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING", index=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default=OfferStatus.PENDING.value, index=True)
     distance_km: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -129,7 +164,7 @@ class Payment(Base):
     provider_order_id: Mapped[str | None] = mapped_column(String(120), nullable=True, unique=True)
     amount_paise: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING", index=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default=PaymentStatus.PENDING.value, index=True)
     provider_payment_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
