@@ -17,7 +17,7 @@
 | API server | `uvicorn app.main:app --reload --port 8000` | **PASS** |
 | Dispatch worker | `python -m app.worker` | **PASS** |
 | Docker files | Removed at user request (`Dockerfile`, `Dockerfile.worker`, `docker-compose.yml`, `.dockerignore`) | **N/A** |
-| `vercel.json` | Present (`entrypoint = "app.main:app"`) | **PASS** |
+| `vercel.json` | Present (`entrypoint = "app.main:app"`, **caveat:** `daemons.dispatch-worker.entrypoint` references the removed `Dockerfile.worker`) | **PARTIAL** |
 
 ---
 
@@ -49,7 +49,7 @@
    - Final `GET /api/orders/{id}` → `status=DELIVERED`, `payment_status=SUCCEEDED`, `total=328`
 
 3. **Live negative & edge-case checks (M1, M2, M3, M5, M6, M7)**
-   All **19/19** checks returned expected status codes (**PASS**):
+   All **22/22** checks returned expected status codes (**PASS**):
    - `POST /api/auth/signup` with `role: "restaurant"` → `422`
    - `GET /api/auth/me` without Bearer token → `401` (`UNAUTHENTICATED`)
    - Cross-customer `GET /api/orders/{id}` → `403`
@@ -93,8 +93,8 @@
 
 | Item | Status | Notes |
 |---|---|---|
-| **G1** `tests/integration/test_dispatch_races.py` | **NOT TESTED** | Present in repo; requires a **disposable** `TEST_DATABASE_URL` (intentionally not run against development DB) |
-| **G2** `scripts/simulate_load.py` (200 orders, 100 riders) | **NOT TESTED** | Present in repo; not run against Upstash free-tier Redis to avoid exhausting command quota |
+| **G1** `tests/integration/test_dispatch_races.py` | **NOT TESTED** | Present in repo (2 existing race tests; uses destructive `Base.metadata.drop_all(engine)`). Requires a **disposable** `TEST_DATABASE_URL` and Redis; missing extra race scenarios are not yet covered |
+| **G2** `scripts/simulate_load.py` (200 orders, 100 riders) | **NOT TESTED** | Present in repo; creates orders and marks them `READY` but does **not** verify assignment invariants. Not run against Upstash free-tier Redis |
 | **Bonus: 2-order batching** | **PARTIAL** | Implemented in `app/services/dispatch.py` (`batch_group_id`, `_is_batch_compatible`), not load-tested |
 | **Bonus: Surge pricing** | **PARTIAL** | Implemented in `app/services/surge.py` and wired into `POST /api/orders`, not load-tested |
 | **Bonus: Rate limiting** | **PARTIAL** | Implemented in `app/services/rate_limit.py` (fails closed with `503` when Redis is down — observed live), threshold burst not tested |
@@ -142,12 +142,12 @@ python -m pytest tests/test_common.py tests/test_payments.py tests/test_state_ma
 Result: **`18 passed in 1.98s`** (**PASS**)
 
 New tests added:
-- `tests/test_locations_offline.py` (**PASS**):
+- `tests/test_locations_offline.py` (**PASS**, **uses mocked Redis**):
   - `test_cleanup_offline_riders_removes_only_stale_ids` — verifies worker `cleanup_offline_riders()` removes stale rider IDs from `riders:last_seen`, `riders:geo`, and `rider:location:{id}`.
   - `test_cleanup_offline_riders_noop_when_all_fresh` — verifies no Redis pipeline is run when no riders are stale.
   - `test_get_rider_location_returns_none_after_60_seconds` — verifies riders silent > 60s are treated as offline.
   - `test_get_rider_location_returns_data_when_fresh` — verifies fresh rider location payloads are returned accurately.
-- `tests/test_tracking_eta.py` (**PASS**):
+- `tests/test_tracking_eta.py` (**PASS**, **uses mocked rider location**):
   - `test_eta_decreases_as_rider_moves_closer` — verifies `build_order_snapshot()` recalculates a smaller `eta_minutes` as the rider moves closer to the delivery point (Haversine at 20 km/h + 4-min buffer).
 
 ### 3. Blocked / Not Executed Items (Phase 2)

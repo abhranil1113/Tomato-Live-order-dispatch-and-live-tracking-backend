@@ -229,28 +229,40 @@ Riders are seeded online around the supplied `near` coordinates. Their tokens ar
 
 ## 4. Local setup
 
-Requirements: Python 3.12, Docker Desktop, and Git.
+**Supported runtime:** Python `>=3.12,<3.14` (declared in `pyproject.toml`), PostgreSQL, and Redis (`redis://` local or `rediss://` TLS cloud such as Upstash).
 
-```bash
-# 1. Create your local environment file
-cp .env.example .env
+> **Note:** Docker setup files (`Dockerfile`, `Dockerfile.worker`, `docker-compose.yml`, `.dockerignore`) have been removed from this repository. Run PostgreSQL/Redis as managed or local services and run the API and dispatch worker as two separate processes.
 
-# 2. Start PostgreSQL, Redis, API, migrations, and the worker
-#    Docker Compose runs Alembic before API/worker startup.
-docker compose up --build
+### Windows PowerShell
+
+```powershell
+# 1. Create and activate a virtual environment
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+
+# 2. Install dependencies
+pip install -r requirements-dev.txt
+
+# 3. Configure environment variables
+Copy-Item .env.example .env
+# Edit .env with your DATABASE_URL and REDIS_URL (use rediss:// for TLS cloud Redis)
+
+# 4. Run database migrations
+alembic upgrade head
+
+# 5. Terminal 1 — Start the FastAPI server
+uvicorn app.main:app --reload --port 8000
+
+# 6. Terminal 2 — Start the persistent dispatch worker
+python -m app.worker
 ```
 
-API: `http://localhost:8000`
+API: `http://localhost:8000`  
+Health (liveness): `http://localhost:8000/health/live`  
+Readiness (PostgreSQL + Redis): `http://localhost:8000/health/ready`  
+Swagger OpenAPI: `http://localhost:8000/docs`
 
-Swagger: `http://localhost:8000/docs`
-
-Rebuild after dependency changes:
-
-```bash
-docker compose up --build
-```
-
-Bootstrap the first admin after migrations (PowerShell example):
+Bootstrap the first admin after migrations (PowerShell):
 
 ```powershell
 $env:ADMIN_EMAIL="admin@example.com"
@@ -258,36 +270,23 @@ $env:ADMIN_PASSWORD="a-long-random-password"
 python scripts/create_admin.py
 ```
 
-Run outside Docker:
-
-```bash
-python -m venv .venv
-# Windows PowerShell: .venv\Scripts\Activate.ps1
-# macOS/Linux: source .venv/bin/activate
-pip install -r requirements-dev.txt
-cp .env.example .env
-alembic upgrade head
-uvicorn app.main:app --reload
-```
-
-Run the worker in a second terminal:
-
-```bash
-python -m app.worker
-```
-
 ## 5. Tests and simulator
 
-Fast unit tests:
+Fast unit tests (no PostgreSQL or Redis required):
 
-```bash
+```powershell
 pip install -r requirements-dev.txt
 pytest -q
 ```
 
-Dispatch concurrency tests use a **disposable PostgreSQL database** (they create/drop the project tables). Run them only against a dedicated test database:
+Dispatch concurrency tests (`tests/integration/test_dispatch_races.py`) call `Base.metadata.drop_all(engine)` and are **destructive**. They enforce a safety guard that:
+- Requires `TEST_DATABASE_URL` (never falls back to `DATABASE_URL`).
+- Rejects `TEST_DATABASE_URL` if it matches `DATABASE_URL`.
+- Requires the database name to contain `test` and rejects names matching `prod`, `production`, `staging`, or `live`.
 
-```bash
+Run them only against a **disposable** PostgreSQL database:
+
+```powershell
 # PowerShell
 $env:TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/tomato_live_test"
 pytest -q -m integration
@@ -296,33 +295,26 @@ pytest -q -m integration
 TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/tomato_live_test" pytest -q -m integration
 ```
 
-The simulator creates the requested evaluation actors, creates and pays orders, advances them to READY, and moves riders every five seconds:
+The simulator (`scripts/simulate_load.py`) creates evaluation actors, creates and pays orders, advances them to `READY`, and moves riders every five seconds. It does **not** currently assert post-run assignment invariants:
 
-```bash
+```powershell
 python scripts/simulate_load.py --base-url http://localhost:8000 --orders 200 --riders 100 --duration-seconds 120
 ```
 
-The worker must be running in another terminal. The default simulator sends orders concurrently (20 at a time); tune `--concurrency` if you are testing a smaller machine.
+The worker must be running in another terminal. Avoid running large simulations against free-tier Redis quotas.
 
-## 6. Vercel deployment
+## 6. Deployment notes (Vercel & worker process)
 
-Vercel's current Python framework preset detects FastAPI and loads the ASGI `app` from `app/main.py` / `app.main:app`. This repository includes `vercel.json` and a worker Dockerfile for a Vercel Daemon. Vercel Daemons are a suitable place for a continuously running Redis queue consumer; the daemon is separate from the request-driven API function.
+> **Warning:** `vercel.json` currently references `Dockerfile.worker` under `daemons.dispatch-worker`, but `Dockerfile.worker` is not present in this repository. Do **not** expect the Vercel dispatch-worker daemon to deploy until either `Dockerfile.worker` is restored or the worker is hosted separately.
 
-1. Push this repository to GitHub and import it into Vercel.
-2. Provision PostgreSQL (for example Neon) and Redis (for example Upstash). Use the provider's pooled PostgreSQL URL for serverless connections when available.
-3. Add the variables from `.env.example` in Vercel Project → Settings → Environment Variables. At minimum set `DATABASE_URL`, `REDIS_URL`, `SECRET_KEY`, `WEBHOOK_SECRET=whsec_aiopen_r2_test`, `ENABLE_EVAL_ENDPOINTS=true`, and `APP_ENV=production`.
-4. Set Razorpay variables only when enabling Razorpay Checkout: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET`.
-5. Run `alembic upgrade head` once against the production database before sending traffic. This can be done from a trusted local environment using the production `DATABASE_URL` or from a controlled release job. Do not run schema migrations at every API cold start.
-6. Deploy to production. The API is served by Vercel's Python runtime; the `dispatch-worker` daemon is built from `Dockerfile.worker` and runs `python -m app.worker` in the `bom1` region.
-7. Check the API `/health`, Swagger `/docs`, and the Daemon logs in the Vercel dashboard. Confirm the daemon is running before submitting READY orders.
-8. Disable `ENABLE_EVAL_ENDPOINTS` after evaluation, unless the evaluator requires it to remain enabled.
+For production deployment:
+1. Provision PostgreSQL and Redis (`rediss://...` for TLS).
+2. Set `DATABASE_URL`, `REDIS_URL`, `SECRET_KEY` (32+ random characters), `WEBHOOK_SECRET=whsec_aiopen_r2_test`, `ENABLE_EVAL_ENDPOINTS=true` (for evaluation), and `APP_ENV=production`.
+3. Run `alembic upgrade head` once against the production database before accepting traffic.
+4. Run the **API** (`uvicorn app.main:app --host 0.0.0.0 --port 8000` or Vercel Python runtime for HTTP only) and the **persistent dispatch worker** (`python -m app.worker`) as two separate processes.
+5. Verify `/health/live`, `/health/ready`, and `/docs`.
 
-**Do not run this worker inside an HTTP request.** The worker uses a durable outbox + Redis queue and runs independently. Vercel Daemons currently start for production deployments; test the worker image locally with Docker during development.
-
-Useful official deployment references:
-- https://vercel.com/docs/frameworks/backend/fastapi
-- https://vercel.com/docs/functions/runtimes/python
-- https://changelog.vercel.com/docs/daemons
+**Do not run the worker inside an HTTP request.** The worker uses a durable outbox + Redis queue and must run continuously.
 
 ## 7. Environment variables
 

@@ -7,6 +7,7 @@ Run with TEST_DATABASE_URL pointing to a disposable PostgreSQL database:
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 import pytest
 from sqlalchemy import create_engine, func, select
@@ -16,12 +17,38 @@ from app.models import Base, DispatchOffer, Order, Payment, Restaurant, Rider, U
 
 pytestmark = pytest.mark.integration
 
+_FORBIDDEN_DB_SUBSTRINGS = ("prod", "production", "staging", "live")
+
+
+def _validate_disposable_test_db_url(url: str) -> None:
+    """Refuse to run destructive create_all/drop_all unless the URL is clearly a disposable test DB."""
+    app_db_url = os.getenv("DATABASE_URL")
+    if app_db_url and url.strip() == app_db_url.strip():
+        raise RuntimeError(
+            "Safety guard: TEST_DATABASE_URL matches DATABASE_URL. "
+            "Use a separate disposable test database; never run destructive race tests on your app DB."
+        )
+    parsed = urlparse(url)
+    db_name = (parsed.path or "").lstrip("/").lower()
+    if not db_name or "test" not in db_name:
+        raise RuntimeError(
+            f"Safety guard: database name '{db_name}' in TEST_DATABASE_URL must contain 'test' "
+            "(e.g. tomato_live_test) before running Base.metadata.drop_all()."
+        )
+    for forbidden in _FORBIDDEN_DB_SUBSTRINGS:
+        if forbidden in db_name and f"{forbidden}_test" not in db_name and "test" not in db_name.replace(forbidden, ""):
+            raise RuntimeError(
+                f"Safety guard: refusing to run destructive tests against database '{db_name}' "
+                f"(matches forbidden substring '{forbidden}')."
+            )
+
 
 @pytest.fixture(scope="module")
 def test_session_factory():
     url = os.getenv("TEST_DATABASE_URL")
     if not url:
         pytest.skip("TEST_DATABASE_URL is not set")
+    _validate_disposable_test_db_url(url)
     engine = create_engine(url, pool_size=20, max_overflow=20, pool_pre_ping=True)
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
