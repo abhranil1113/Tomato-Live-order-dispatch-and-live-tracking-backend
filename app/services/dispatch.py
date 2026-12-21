@@ -64,6 +64,13 @@ def _is_batch_compatible(db: Session, existing_order: Order, new_order: Order, r
     return pickup_distance <= 1.0 and dropoff_distance <= settings.batch_radius_km
 
 
+def _score_candidate(distance_km: float, active_count: int, is_batch_compatible: bool) -> float:
+    """Lower is better: balances proximity, current occupancy, and route batching."""
+    occupancy_penalty_km = active_count * 1.5
+    batch_bonus_km = 0.75 if is_batch_compatible else 0.0
+    return distance_km + occupancy_penalty_km - batch_bonus_km
+
+
 def dispatch_order(order_id: str) -> dict:
     """Create one expiring rider offer for a READY order, safely under races."""
     with SessionLocal() as db:
@@ -99,9 +106,9 @@ def dispatch_order(order_id: str) -> dict:
             db.commit()
             return {"order_id": order_id, "result": "no_online_riders"}
 
-        selected: tuple[Rider, float, str | None] | None = None
-        # A compatible rider already carrying one order is preferred for a
-        # two-order batch, subject to the exact same capacity reservation rules.
+        scored_candidates: list[tuple[tuple[float, float, str], Rider, float, str | None, Order | None]] = []
+        # Score all eligible candidates using distance, current occupancy, and
+        # route-batch compatibility, while keeping all row locks and capacity rules.
         for rider_id, distance in candidates:
             if rider_id in already_tried:
                 continue
@@ -118,6 +125,7 @@ def dispatch_order(order_id: str) -> dict:
                 continue
 
             batch_group_id = None
+            matched_existing_order: Order | None = None
             if active_count > 0:
                 accepted_offers = db.scalars(
                     select(DispatchOffer).where(
@@ -129,23 +137,26 @@ def dispatch_order(order_id: str) -> dict:
                     existing_order = db.get(Order, accepted.order_id)
                     if existing_order and _is_batch_compatible(db, existing_order, order, restaurant):
                         batch_group_id = existing_order.batch_group_id or str(uuid4())
-                        existing_order.batch_group_id = batch_group_id
+                        matched_existing_order = existing_order
                         break
                 # Do not fill the second slot with an unrelated order while the
                 # rider has an active delivery; this is a deliberate route-quality rule.
                 if not batch_group_id:
                     continue
 
-            selected = (rider, distance, batch_group_id)
-            break
+            score = _score_candidate(distance, active_count, is_batch_compatible=bool(batch_group_id))
+            scored_candidates.append(((score, distance, rider.id), rider, distance, batch_group_id, matched_existing_order))
 
-        if not selected:
+        if not scored_candidates:
             order.dispatch_retry_at = now + timedelta(seconds=10)
             order.updated_at = now
             db.commit()
             return {"order_id": order_id, "result": "no_capacity_or_compatible_rider"}
 
-        rider, distance, batch_group_id = selected
+        scored_candidates.sort(key=lambda item: item[0])
+        _, rider, distance, batch_group_id, matched_existing_order = scored_candidates[0]
+        if batch_group_id and matched_existing_order:
+            matched_existing_order.batch_group_id = batch_group_id
         order.dispatch_retry_at = None
         expires_at = now + timedelta(seconds=settings.offer_ttl_seconds)
         offer = DispatchOffer(
