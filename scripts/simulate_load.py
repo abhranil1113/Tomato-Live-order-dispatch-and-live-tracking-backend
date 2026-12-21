@@ -100,9 +100,29 @@ async def main(args):
                 return await create_one(index, customer)
 
         started = time.perf_counter()
-        results = await asyncio.gather(*(bounded(i, customer) for i, customer in enumerate(customers)))
-        print(f"Created and marked {len(results)} orders READY in {time.perf_counter() - started:.1f}s")
-        await mover
+        try:
+            results = await asyncio.gather(
+                *(bounded(i, customer) for i, customer in enumerate(customers)),
+                return_exceptions=True,
+            )
+            elapsed = time.perf_counter() - started
+            succeeded = [r for r in results if not isinstance(r, BaseException)]
+            failures = [(i, r) for i, r in enumerate(results) if isinstance(r, BaseException)]
+            print(f"Orders READY: {len(succeeded)}/{len(results)} in {elapsed:.1f}s ({len(succeeded) / max(elapsed, 0.001):.1f} orders/s)")
+            if failures:
+                print(f"Failed orders: {len(failures)}")
+                for index, err in failures[:10]:
+                    print(f"  order[{index}] failed: {err}")
+            await mover
+        finally:
+            if not mover.done():
+                mover.cancel()
+                try:
+                    await mover
+                except asyncio.CancelledError:
+                    pass
+        if failures:
+            raise SystemExit(1)
         print("Simulation completed. Inspect worker logs, rider offers, and order assignments.")
 
 
