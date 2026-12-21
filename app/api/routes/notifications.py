@@ -46,12 +46,31 @@ def stream_notifications(
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     user: User = Depends(get_current_user),
 ):
-    """Stream user-scoped notification events via Redis Pub/Sub SSE."""
+    """Stream user-scoped notification events with durable PostgreSQL Last-Event-ID replay."""
+    from app.core.database import SessionLocal
+
     user_id = user.id
     channel = redis_key(f"notifications:user:{user_id}")
 
+    def _replay_since(cursor_id: str | None) -> list[Notification]:
+        if not cursor_id:
+            return []
+        with SessionLocal() as db:
+            cursor = db.get(Notification, cursor_id)
+            if not cursor or cursor.user_id != user_id:
+                return []
+            return db.scalars(
+                select(Notification)
+                .where(
+                    Notification.user_id == user_id,
+                    (Notification.created_at > cursor.created_at)
+                    | ((Notification.created_at == cursor.created_at) & (Notification.id > cursor.id)),
+                )
+                .order_by(Notification.created_at.asc(), Notification.id.asc())
+                .limit(50)
+            ).all()
+
     def event_stream():
-        sequence = int(last_event_id) if last_event_id and last_event_id.isdigit() else 0
         pubsub = None
         try:
             pubsub = get_redis().pubsub(ignore_subscribe_messages=True)
@@ -60,14 +79,20 @@ def stream_notifications(
             pubsub = None
         try:
             yield ": connected\n\n"
+            for missed in _replay_since(last_event_id):
+                payload = json.dumps({"type": "notification.created", "data": serialize_notification(missed)}, default=str)
+                yield f"id: {missed.id}\nevent: notification.created\ndata: {payload}\n\n"
             for _ in range(25):
                 if pubsub is not None:
                     try:
                         msg = pubsub.get_message(timeout=float(min(settings.sse_heartbeat_seconds, 5)))
                         if msg and msg.get("data"):
-                            sequence += 1
-                            data = msg["data"] if isinstance(msg["data"], str) else json.dumps(msg["data"])
-                            yield f"id: {sequence}\nevent: notification.created\ndata: {data}\n\n"
+                            raw = msg["data"] if isinstance(msg["data"], str) else json.dumps(msg["data"])
+                            try:
+                                event_id = json.loads(raw).get("data", {}).get("id", "")
+                            except Exception:
+                                event_id = ""
+                            yield f"id: {event_id}\nevent: notification.created\ndata: {raw}\n\n"
                             continue
                     except Exception:
                         time.sleep(2)

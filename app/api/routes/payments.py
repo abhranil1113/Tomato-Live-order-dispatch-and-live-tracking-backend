@@ -1,6 +1,9 @@
 import hashlib
 import json
+import logging
 from datetime import datetime, timezone
+
+logger = logging.getLogger("tomato-live-payments")
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -76,7 +79,7 @@ async def mock_payment_webhook(request: Request, x_signature: str | None = Heade
                 payload={"event_id": event_id},
             )
         except Exception:
-            pass
+            logger.exception("Notification failed for refund-required order=%s event=%s", order.id, event_id)
         return {
             "received": True,
             "event_id": event_id,
@@ -106,7 +109,7 @@ async def mock_payment_webhook(request: Request, x_signature: str | None = Heade
             payload={"event_id": event_id},
         )
     except Exception:
-        pass
+        logger.exception("Notification failed for payment succeeded order=%s event=%s", order.id, event_id)
     return {"received": True, "event_id": event_id, "payment_status": "SUCCEEDED", "order_status": order.status}
 
 
@@ -210,7 +213,7 @@ async def razorpay_webhook(request: Request, x_razorpay_signature: str | None = 
                 payload={"event_id": event_id},
             )
         except Exception:
-            pass
+            logger.exception("Notification failed for Razorpay refund-required order=%s event=%s", order.id, event_id)
         return {"received": True, "order_id": order.id, "payment_status": "REFUND_REQUIRED", "reconciliation": "refund_required"}
     payment.status = "SUCCEEDED"
     payment.provider_payment_id = entity.get("id")
@@ -228,5 +231,5 @@ async def razorpay_webhook(request: Request, x_razorpay_signature: str | None = 
             payload={"event_id": event_id},
         )
     except Exception:
-        pass
+        logger.exception("Notification failed for Razorpay payment succeeded order=%s event=%s", order.id, event_id)
     return {"received": True, "order_id": order.id, "payment_status": "SUCCEEDED"}

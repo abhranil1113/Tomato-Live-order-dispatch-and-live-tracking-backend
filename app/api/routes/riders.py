@@ -1,4 +1,7 @@
+import logging
 from datetime import datetime, timezone
+
+logger = logging.getLogger("tomato-live-riders")
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
@@ -118,5 +121,5 @@ def accept_offer(rider_id: str, offer_id: str, user: User = Depends(get_current_
             db, order_id=order.id, customer_id=order.customer_id, rider_id=rider_id, assigned_at=now,
         )
     except Exception:
-        pass
+        logger.exception("Notification/reminder scheduling failed for order=%s offer=%s rider=%s", order.id, offer.id, rider_id)
     return {"message": "Offer accepted", "offer_id": offer.id, "order_id": order.id, "rider_id": rider_id, "order_status": order.status}

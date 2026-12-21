@@ -1,4 +1,6 @@
 import logging
+import os
+import socket
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, update
@@ -88,7 +90,7 @@ def _execute_job(db: Session, job: ScheduledJob) -> str:
             order_id=order.id,
             event_type="DELIVERY_IN_PROGRESS",
             title="Delivery Update",
-            message=f"Update: your delivery has been assigned for about {offset} minutes and is in progress.",
+            message=f"Your delivery has been in progress for approximately {offset} minutes. You can track your rider's location.",
             payload={"offset_minutes": offset, "status": order.status},
             idempotency_key=f"notif:{job.idempotency_key}",
         )
@@ -103,36 +105,62 @@ def _execute_job(db: Session, job: ScheduledJob) -> str:
     return "SKIPPED_UNKNOWN"
 
 
-def recover_stale_processing_jobs(stale_after_seconds: int = 300) -> int:
-    """Requeue PROCESSING jobs whose lock is older than stale_after_seconds (e.g., crashed worker)."""
+def _default_worker_id() -> str:
+    return f"{socket.gethostname()}:{os.getpid()}"
+
+
+def cleanup_old_notifications(retention_days: int | None = None, batch_size: int = 500) -> int:
+    """Delete notifications older than the configured retention period in bounded batches."""
+    days = retention_days if retention_days is not None else settings.notification_retention_days
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    with SessionLocal() as db:
+        old_rows = db.scalars(
+            select(Notification).where(Notification.created_at < cutoff).order_by(Notification.created_at).limit(batch_size)
+        ).all()
+        for row in old_rows:
+            db.delete(row)
+        if old_rows:
+            db.commit()
+            logger.info("Retention cleanup deleted %s notification(s) older than %s days", len(old_rows), days)
+        return len(old_rows)
+
+
+def recover_stale_processing_jobs(stale_after_seconds: int | None = None) -> int:
+    """Requeue PROCESSING jobs whose lock is older than the configured lease timeout."""
+    timeout = stale_after_seconds if stale_after_seconds is not None else settings.scheduled_job_stale_lock_seconds
     now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(seconds=stale_after_seconds)
+    cutoff = now - timedelta(seconds=timeout)
     recovered = 0
     with SessionLocal() as db:
         stale_jobs = db.scalars(
-            select(ScheduledJob).where(
+            select(ScheduledJob)
+            .where(
                 ScheduledJob.status == ScheduledJobStatus.PROCESSING.value,
                 ScheduledJob.locked_at.is_not(None),
                 ScheduledJob.locked_at < cutoff,
             )
+            .with_for_update(skip_locked=True)
         ).all()
         for job in stale_jobs:
             job.updated_at = now
             if job.attempts >= job.max_attempts:
                 job.status = ScheduledJobStatus.FAILED.value
                 job.last_error = "Abandoned PROCESSING lock exceeded max_attempts"
+                logger.warning("Scheduled job %s marked FAILED after abandoned lock", job.id)
             else:
                 job.status = ScheduledJobStatus.PENDING.value
                 job.locked_at = None
                 job.locked_by = None
+                logger.info("Recovered abandoned scheduled job %s back to PENDING", job.id)
             recovered += 1
         if recovered:
             db.commit()
     return recovered
 
 
-def process_due_scheduled_jobs(batch_size: int | None = None, worker_id: str = "worker-1") -> int:
+def process_due_scheduled_jobs(batch_size: int | None = None, worker_id: str | None = None) -> int:
     """Atomically claim and execute due PENDING scheduled jobs with bounded retry backoff."""
+    worker_id = worker_id or _default_worker_id()
     recover_stale_processing_jobs()
     now = datetime.now(timezone.utc)
     limit = batch_size or settings.scheduled_job_batch_size

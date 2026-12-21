@@ -123,3 +123,71 @@ def test_openapi_includes_notification_and_job_endpoints():
         "/api/admin/jobs/{job_id}/retry",
     ):
         assert expected in paths, f"Missing OpenAPI path: {expected}"
+
+
+def test_recover_stale_processing_jobs_requeues_or_fails():
+    from datetime import timedelta
+    from app.services.scheduler import recover_stale_processing_jobs
+
+    factory = _make_sqlite_session()
+    old_lock = datetime.now(timezone.utc) - timedelta(seconds=600)
+    with factory() as db:
+        requeue_job = ScheduledJob(
+            id="job-requeue", job_type="order_reminder", payload={}, scheduled_at=old_lock,
+            status=ScheduledJobStatus.PROCESSING.value, attempts=1, max_attempts=3,
+            locked_at=old_lock, locked_by="dead-worker:1", idempotency_key="rk-1",
+        )
+        fail_job = ScheduledJob(
+            id="job-fail", job_type="order_reminder", payload={}, scheduled_at=old_lock,
+            status=ScheduledJobStatus.PROCESSING.value, attempts=3, max_attempts=3,
+            locked_at=old_lock, locked_by="dead-worker:2", idempotency_key="rk-2",
+        )
+        db.add_all([requeue_job, fail_job])
+        db.commit()
+
+    with patch("app.services.scheduler.SessionLocal", factory):
+        recovered = recover_stale_processing_jobs(stale_after_seconds=300)
+    assert recovered == 2
+
+    with factory() as db:
+        j1 = db.get(ScheduledJob, "job-requeue")
+        j2 = db.get(ScheduledJob, "job-fail")
+        assert j1.status == ScheduledJobStatus.PENDING.value
+        assert j1.locked_at is None
+        assert j1.locked_by is None
+        assert j2.status == ScheduledJobStatus.FAILED.value
+        assert "max_attempts" in (j2.last_error or "")
+
+
+def test_cleanup_old_notifications_respects_retention_and_batch():
+    from datetime import timedelta
+    from app.services.scheduler import cleanup_old_notifications
+
+    factory = _make_sqlite_session()
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        _seed_order(db)
+        db.add_all([
+            Notification(
+                id="n-old-1", user_id="cust-1", event_type="ORDER_DELIVERED", title="t", message="m",
+                payload={}, is_read=True, idempotency_key="old-1", created_at=now - timedelta(days=45),
+            ),
+            Notification(
+                id="n-old-2", user_id="cust-1", event_type="ORDER_DELIVERED", title="t", message="m",
+                payload={}, is_read=True, idempotency_key="old-2", created_at=now - timedelta(days=40),
+            ),
+            Notification(
+                id="n-fresh", user_id="cust-1", event_type="ORDER_DELIVERED", title="t", message="m",
+                payload={}, is_read=False, idempotency_key="fresh-1", created_at=now - timedelta(days=1),
+            ),
+        ])
+        db.commit()
+
+    with patch("app.services.scheduler.SessionLocal", factory):
+        deleted = cleanup_old_notifications(retention_days=30, batch_size=1)
+    assert deleted == 1
+
+    with factory() as db:
+        remaining = {n.id for n in db.scalars(select(Notification)).all()}
+        assert "n-fresh" in remaining
+        assert len(remaining) == 2

@@ -1,7 +1,10 @@
 import hashlib
 import json
+import logging
 import math
 import time
+
+logger = logging.getLogger("tomato-live-orders")
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
@@ -206,7 +209,7 @@ def update_order_status(
         if target in {"DELIVERED", "CANCELLED"}:
             cancel_order_reminders(db, order.id)
     except Exception:
-        pass
+        logger.exception("Notification/reminder update failed for order=%s status=%s", order.id, target)
     return build_order_snapshot(db, order)
 
 

@@ -85,6 +85,7 @@ def run() -> None:
     last_sweep = 0.0
     last_presence_cleanup = 0.0
     last_scheduled_poll = 0.0
+    last_retention_cleanup = 0.0
     while not shutdown.is_set():
         try:
             relay_outbox(settings.worker_batch_size)
@@ -109,6 +110,15 @@ def run() -> None:
                 except Exception:
                     logger.exception("Scheduled job processing error; dispatch worker continues")
                 last_scheduled_poll = time.monotonic()
+            if time.monotonic() - last_retention_cleanup >= settings.notification_cleanup_interval_seconds:
+                try:
+                    from app.services.scheduler import cleanup_old_notifications
+                    deleted = cleanup_old_notifications(settings.notification_retention_days)
+                    if deleted:
+                        logger.info("Retention cleanup deleted %s old notification(s)", deleted)
+                except Exception:
+                    logger.exception("Retention cleanup error; dispatch worker continues")
+                last_retention_cleanup = time.monotonic()
             item = get_redis().brpop(key("jobs:queue"), timeout=max(1, int(settings.worker_poll_seconds)))
             if item:
                 _process(item[1])

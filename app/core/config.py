@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     notification_retry_backoff_seconds: int = 30
     scheduled_job_poll_seconds: float = 5.0
     scheduled_job_batch_size: int = 50
+    scheduled_job_stale_lock_seconds: int = 300
+    notification_cleanup_interval_seconds: int = 3600
     sse_heartbeat_seconds: int = 15
 
     @property
