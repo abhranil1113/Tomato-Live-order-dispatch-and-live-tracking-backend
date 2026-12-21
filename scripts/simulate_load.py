@@ -94,6 +94,39 @@ async def main(args):
             return order["id"]
 
         mover = asyncio.create_task(move_riders())
+        accepted_offers = 0
+        acceptance_conflicts = 0
+        seen_offer_ids: set[str] = set()
+        offer_sem = asyncio.Semaphore(max(1, min(args.concurrency, 4)))
+
+        async def accept_offers():
+            nonlocal accepted_offers, acceptance_conflicts
+            while time.monotonic() < stop_at:
+                async def check_rider(rider):
+                    nonlocal accepted_offers, acceptance_conflicts
+                    auth = {"Authorization": f"Bearer {rider['token']}"}
+                    async with offer_sem:
+                        try:
+                            data = await request(client, "GET", f"/api/riders/{rider['id']}/offers", headers=auth)
+                        except Exception:
+                            return
+                        for offer in (data or {}).get("offers", []):
+                            offer_id = offer.get("offer_id")
+                            if not offer_id or offer_id in seen_offer_ids:
+                                continue
+                            seen_offer_ids.add(offer_id)
+                            resp = await client.post(
+                                f"/api/riders/{rider['id']}/offers/{offer_id}/accept",
+                                headers=auth,
+                            )
+                            if resp.status_code == 200:
+                                accepted_offers += 1
+                            elif resp.status_code == 409:
+                                acceptance_conflicts += 1
+                await asyncio.gather(*(check_rider(r) for r in riders))
+                await asyncio.sleep(3)
+
+        acceptor = asyncio.create_task(accept_offers())
         semaphore = asyncio.Semaphore(args.concurrency)
         async def bounded(index, customer):
             async with semaphore:
@@ -113,14 +146,16 @@ async def main(args):
                 print(f"Failed orders: {len(failures)}")
                 for index, err in failures[:10]:
                     print(f"  order[{index}] failed: {err}")
-            await mover
+            await asyncio.gather(mover, acceptor)
+            print(f"Offers seen: {len(seen_offer_ids)} | Accepted: {accepted_offers} | Conflicts(409): {acceptance_conflicts}")
         finally:
-            if not mover.done():
-                mover.cancel()
-                try:
-                    await mover
-                except asyncio.CancelledError:
-                    pass
+            for bg in (mover, acceptor):
+                if not bg.done():
+                    bg.cancel()
+                    try:
+                        await bg
+                    except asyncio.CancelledError:
+                        pass
         if failures:
             raise SystemExit(1)
         print("Simulation completed. Inspect worker logs, rider offers, and order assignments.")

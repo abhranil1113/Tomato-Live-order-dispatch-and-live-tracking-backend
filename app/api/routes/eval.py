@@ -23,6 +23,9 @@ def create_eval_actors(payload: EvalActorsIn, db: Session = Depends(get_db)):
     _enabled()
     near_lat = payload.near["lat"]
     near_lng = payload.near["lng"]
+    # Eval actors authenticate via JWT tokens, not passwords. Hash once per
+    # batch so creating 100 riders + 200 customers does not time out.
+    shared_password_hash = hash_password(str(uuid4()) + "Aa9!")
     rider_output = []
     restaurant_output = []
     customer_output = []
@@ -34,7 +37,7 @@ def create_eval_actors(payload: EvalActorsIn, db: Session = Depends(get_db)):
             id=actor_id,
             email=f"eval+rider-{actor_id}@tomato.local",
             full_name=f"Evaluation Rider {index + 1}",
-            password_hash=hash_password(str(uuid4()) + "Aa9!"),
+            password_hash=shared_password_hash,
             role="rider",
         )
         db.add(user)
@@ -51,7 +54,7 @@ def create_eval_actors(payload: EvalActorsIn, db: Session = Depends(get_db)):
             id=actor_id,
             email=f"eval+restaurant-{actor_id}@tomato.local",
             full_name=f"Evaluation Restaurant {index + 1}",
-            password_hash=hash_password(str(uuid4()) + "Aa9!"),
+            password_hash=shared_password_hash,
             role="restaurant",
         )
         db.add(user)
@@ -70,7 +73,7 @@ def create_eval_actors(payload: EvalActorsIn, db: Session = Depends(get_db)):
             id=actor_id,
             email=f"eval+customer-{actor_id}@tomato.local",
             full_name=f"Evaluation Customer {index + 1}",
-            password_hash=hash_password(str(uuid4()) + "Aa9!"),
+            password_hash=shared_password_hash,
             role="customer",
         ))
         customer_output.append({"id": actor_id, "token": create_access_token(actor_id, "customer")})

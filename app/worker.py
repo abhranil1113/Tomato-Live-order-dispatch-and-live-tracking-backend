@@ -57,9 +57,12 @@ def _recover_ready_orders(batch_size: int = 100) -> int:
             .order_by(Order.ready_at)
             .limit(batch_size)
         ).all()
+    offered = 0
     for order_id in order_ids:
-        dispatch_order(order_id)
-    return len(order_ids)
+        result = dispatch_order(order_id)
+        if result.get("result") == "offered":
+            offered += 1
+    return offered
 
 
 def cleanup_offline_riders() -> int:
