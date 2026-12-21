@@ -184,6 +184,29 @@ def update_order_status(
     db.refresh(order)
     event = {"type": "order.status", "order_id": order.id, "from": old_status, "status": target, "at": now.isoformat()}
     publish_order_event(order.id, event)
+    try:
+        from app.services.notifications import create_notification
+        from app.services.scheduler import cancel_order_reminders
+
+        event_map = {
+            "ACCEPTED": "ORDER_ACCEPTED",
+            "READY": "ORDER_READY",
+            "PICKED_UP": "DELIVERY_PICKED_UP",
+            "DELIVERED": "ORDER_DELIVERED",
+            "CANCELLED": "ORDER_CANCELLED",
+        }
+        notif_event = event_map.get(target)
+        if notif_event:
+            create_notification(
+                db, user_id=order.customer_id, order_id=order.id,
+                event_type=notif_event,
+                idempotency_key=f"notif:status:{order.id}:{target}",
+                payload={"from": old_status, "status": target},
+            )
+        if target in {"DELIVERED", "CANCELLED"}:
+            cancel_order_reminders(db, order.id)
+    except Exception:
+        pass
     return build_order_snapshot(db, order)
 
 

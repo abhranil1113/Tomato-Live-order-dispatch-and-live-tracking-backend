@@ -103,8 +103,37 @@ def _execute_job(db: Session, job: ScheduledJob) -> str:
     return "SKIPPED_UNKNOWN"
 
 
+def recover_stale_processing_jobs(stale_after_seconds: int = 300) -> int:
+    """Requeue PROCESSING jobs whose lock is older than stale_after_seconds (e.g., crashed worker)."""
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(seconds=stale_after_seconds)
+    recovered = 0
+    with SessionLocal() as db:
+        stale_jobs = db.scalars(
+            select(ScheduledJob).where(
+                ScheduledJob.status == ScheduledJobStatus.PROCESSING.value,
+                ScheduledJob.locked_at.is_not(None),
+                ScheduledJob.locked_at < cutoff,
+            )
+        ).all()
+        for job in stale_jobs:
+            job.updated_at = now
+            if job.attempts >= job.max_attempts:
+                job.status = ScheduledJobStatus.FAILED.value
+                job.last_error = "Abandoned PROCESSING lock exceeded max_attempts"
+            else:
+                job.status = ScheduledJobStatus.PENDING.value
+                job.locked_at = None
+                job.locked_by = None
+            recovered += 1
+        if recovered:
+            db.commit()
+    return recovered
+
+
 def process_due_scheduled_jobs(batch_size: int | None = None, worker_id: str = "worker-1") -> int:
     """Atomically claim and execute due PENDING scheduled jobs with bounded retry backoff."""
+    recover_stale_processing_jobs()
     now = datetime.now(timezone.utc)
     limit = batch_size or settings.scheduled_job_batch_size
     processed = 0

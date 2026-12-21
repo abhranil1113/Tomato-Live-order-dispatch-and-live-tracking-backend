@@ -67,6 +67,16 @@ async def mock_payment_webhook(request: Request, x_signature: str | None = Heade
             db.rollback()
             raise HTTPException(status_code=409, detail="Webhook event has already been processed") from exc
         publish_order_event(order.id, {"type": "payment.refund_required", "order_id": order.id})
+        try:
+            from app.services.notifications import create_notification
+            create_notification(
+                db, user_id=order.customer_id, order_id=order.id,
+                event_type="PAYMENT_REFUND_REQUIRED",
+                idempotency_key=f"notif:refund:{order.id}:{event_id}",
+                payload={"event_id": event_id},
+            )
+        except Exception:
+            pass
         return {
             "received": True,
             "event_id": event_id,
@@ -87,6 +97,16 @@ async def mock_payment_webhook(request: Request, x_signature: str | None = Heade
         db.rollback()
         raise HTTPException(status_code=409, detail="Webhook event has already been processed") from exc
     publish_order_event(order.id, {"type": "payment.succeeded", "order_id": order.id})
+    try:
+        from app.services.notifications import create_notification
+        create_notification(
+            db, user_id=order.customer_id, order_id=order.id,
+            event_type="PAYMENT_SUCCEEDED",
+            idempotency_key=f"notif:paid:{order.id}:{event_id}",
+            payload={"event_id": event_id},
+        )
+    except Exception:
+        pass
     return {"received": True, "event_id": event_id, "payment_status": "SUCCEEDED", "order_status": order.status}
 
 
@@ -181,6 +201,16 @@ async def razorpay_webhook(request: Request, x_razorpay_signature: str | None = 
         order.updated_at = now
         db.commit()
         publish_order_event(order.id, {"type": "payment.refund_required", "order_id": order.id})
+        try:
+            from app.services.notifications import create_notification
+            create_notification(
+                db, user_id=order.customer_id, order_id=order.id,
+                event_type="PAYMENT_REFUND_REQUIRED",
+                idempotency_key=f"notif:refund:{order.id}:{event_id}",
+                payload={"event_id": event_id},
+            )
+        except Exception:
+            pass
         return {"received": True, "order_id": order.id, "payment_status": "REFUND_REQUIRED", "reconciliation": "refund_required"}
     payment.status = "SUCCEEDED"
     payment.provider_payment_id = entity.get("id")
@@ -189,4 +219,14 @@ async def razorpay_webhook(request: Request, x_razorpay_signature: str | None = 
     order.updated_at = now
     db.commit()
     publish_order_event(order.id, {"type": "payment.succeeded", "order_id": order.id})
+    try:
+        from app.services.notifications import create_notification
+        create_notification(
+            db, user_id=order.customer_id, order_id=order.id,
+            event_type="PAYMENT_SUCCEEDED",
+            idempotency_key=f"notif:paid:{order.id}:{event_id}",
+            payload={"event_id": event_id},
+        )
+    except Exception:
+        pass
     return {"received": True, "order_id": order.id, "payment_status": "SUCCEEDED"}

@@ -96,4 +96,27 @@ def accept_offer(rider_id: str, offer_id: str, user: User = Depends(get_current_
         "offer_id": offer.id,
         "at": now.isoformat(),
     })
+    try:
+        from app.services.notifications import create_notification
+        from app.services.scheduler import schedule_rider_reminders
+
+        create_notification(
+            db, user_id=order.customer_id, order_id=order.id,
+            event_type="RIDER_ASSIGNED",
+            idempotency_key=f"notif:rider_assigned:customer:{order.id}:{offer.id}",
+            payload={"rider_id": rider_id, "offer_id": offer.id},
+        )
+        create_notification(
+            db, user_id=rider_id, order_id=order.id,
+            event_type="RIDER_ASSIGNED",
+            title="New Delivery Assignment",
+            message="You have received a new delivery assignment.",
+            idempotency_key=f"notif:rider_assigned:rider:{order.id}:{offer.id}",
+            payload={"order_id": order.id, "offer_id": offer.id},
+        )
+        schedule_rider_reminders(
+            db, order_id=order.id, customer_id=order.customer_id, rider_id=rider_id, assigned_at=now,
+        )
+    except Exception:
+        pass
     return {"message": "Offer accepted", "offer_id": offer.id, "order_id": order.id, "rider_id": rider_id, "order_status": order.status}
