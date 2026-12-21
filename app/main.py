@@ -5,7 +5,7 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import admin, auth, eval, orders, payments, riders, support
+from app.api.routes import admin, auth, eval, notifications, orders, payments, riders, support
 from app.core.config import settings
 from app.core.errors import register_error_handlers
 
@@ -43,7 +43,17 @@ async def request_context(request: Request, call_next):
 
 register_error_handlers(app)
 
-for route in (auth.router, orders.router, riders.router, payments.router, support.router, eval.router, admin.router):
+for route in (
+    auth.router,
+    orders.router,
+    riders.router,
+    payments.router,
+    support.router,
+    eval.router,
+    admin.router,
+    notifications.router,
+    notifications.admin_ops_router,
+):
     app.include_router(route, prefix=settings.api_v1_prefix)
 
 

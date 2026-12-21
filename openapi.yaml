@@ -1,0 +1,1242 @@
+openapi: 3.1.0
+info:
+  title: Tomato Live API
+  description: Backend for food-order dispatch, rider tracking, payments, and grounded
+    customer support.
+  version: 1.0.0
+paths:
+  /api/auth/signup:
+    post:
+      tags:
+      - Authentication
+      summary: Signup
+      operationId: signup_api_auth_signup_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignupIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/auth/login:
+    post:
+      tags:
+      - Authentication
+      summary: Login
+      operationId: login_api_auth_login_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/auth/me:
+    get:
+      tags:
+      - Authentication
+      summary: Me
+      operationId: me_api_auth_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserOut'
+      security:
+      - HTTPBearer: []
+  /api/orders:
+    post:
+      tags:
+      - Orders
+      summary: Create Order
+      operationId: create_order_api_orders_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderCreateIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/orders/{order_id}:
+    get:
+      tags:
+      - Orders
+      summary: Get Order
+      operationId: get_order_api_orders__order_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Order Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/orders/{order_id}/status:
+    post:
+      tags:
+      - Orders
+      summary: Update Order Status
+      operationId: update_order_status_api_orders__order_id__status_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Order Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderStatusIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/orders/{order_id}/tracking-token:
+    post:
+      tags:
+      - Orders
+      summary: Issue Tracking Token
+      operationId: issue_tracking_token_api_orders__order_id__tracking_token_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Order Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/orders/{order_id}/track:
+    get:
+      tags:
+      - Orders
+      summary: Track Order
+      operationId: track_order_api_orders__order_id__track_get
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Order Id
+      - name: token
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 20
+          title: Token
+      - name: Last-Event-ID
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last-Event-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/riders/{rider_id}/location:
+    post:
+      tags:
+      - Riders
+      summary: Update Location
+      operationId: update_location_api_riders__rider_id__location_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: rider_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Rider Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocationIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/riders/{rider_id}/offers:
+    get:
+      tags:
+      - Riders
+      summary: List Offers
+      operationId: list_offers_api_riders__rider_id__offers_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: rider_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Rider Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/riders/{rider_id}/offers/{offer_id}/accept:
+    post:
+      tags:
+      - Riders
+      summary: Accept Offer
+      operationId: accept_offer_api_riders__rider_id__offers__offer_id__accept_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: rider_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Rider Id
+      - name: offer_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Offer Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/payments/webhook:
+    post:
+      tags:
+      - Payments
+      summary: Mock Payment Webhook
+      operationId: mock_payment_webhook_api_payments_webhook_post
+      parameters:
+      - name: X-Signature
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Signature
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/payments/razorpay/order:
+    post:
+      tags:
+      - Payments
+      summary: Create Razorpay Order
+      operationId: create_razorpay_order_api_payments_razorpay_order_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RazorpayOrderIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /api/payments/razorpay/webhook:
+    post:
+      tags:
+      - Payments
+      summary: Razorpay Webhook
+      operationId: razorpay_webhook_api_payments_razorpay_webhook_post
+      parameters:
+      - name: X-Razorpay-Signature
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Razorpay-Signature
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/support/ask:
+    post:
+      tags:
+      - AI Support
+      summary: Ask Support
+      operationId: ask_support_api_support_ask_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportAskIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /api/admin/ops/delays/classify:
+    post:
+      tags:
+      - AI Support
+      summary: Classify Open Order Delays
+      operationId: classify_open_order_delays_api_admin_ops_delays_classify_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 100
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/eval/actors:
+    post:
+      tags:
+      - Evaluation Hooks
+      summary: Create Eval Actors
+      operationId: create_eval_actors_api_eval_actors_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvalActorsIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/users:
+    post:
+      tags:
+      - Administration
+      summary: Create Staff User
+      operationId: create_staff_user_api_admin_users_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminUserCreateIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /api/notifications:
+    get:
+      tags:
+      - Notifications
+      summary: List authenticated user's notifications
+      operationId: list_notifications_api_notifications_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: unread_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Return only unread notifications
+          default: false
+          title: Unread Only
+        description: Return only unread notifications
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 20
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/notifications/unread-count:
+    get:
+      tags:
+      - Notifications
+      summary: Get authenticated user's unread notification count
+      operationId: unread_count_api_notifications_unread_count_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /api/notifications/stream:
+    get:
+      tags:
+      - Notifications
+      summary: Real-time SSE stream for user notifications
+      description: Stream user-scoped notification events via Redis Pub/Sub SSE.
+      operationId: stream_notifications_api_notifications_stream_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: Last-Event-ID
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last-Event-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/notifications/read-all:
+    patch:
+      tags:
+      - Notifications
+      summary: Mark all notifications as read
+      operationId: mark_all_read_api_notifications_read_all_patch
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /api/notifications/{notification_id}:
+    get:
+      tags:
+      - Notifications
+      summary: Get a single notification
+      operationId: get_notification_api_notifications__notification_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: notification_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Notification Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - Notifications
+      summary: Delete a notification
+      operationId: delete_notification_api_notifications__notification_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: notification_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Notification Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/notifications/{notification_id}/read:
+    patch:
+      tags:
+      - Notifications
+      summary: Mark a notification as read
+      operationId: mark_read_api_notifications__notification_id__read_patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: notification_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Notification Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/notifications/stats:
+    get:
+      tags:
+      - Scheduled Jobs
+      summary: Notification delivery statistics (Admin)
+      operationId: notification_stats_api_admin_notifications_stats_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /api/admin/jobs/stats:
+    get:
+      tags:
+      - Scheduled Jobs
+      summary: Scheduled job counts by status (Admin)
+      operationId: job_stats_api_admin_jobs_stats_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /api/admin/jobs:
+    get:
+      tags:
+      - Scheduled Jobs
+      summary: List scheduled jobs (Admin)
+      operationId: list_jobs_api_admin_jobs_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+      - name: job_type
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Job Type
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 20
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/jobs/{job_id}:
+    get:
+      tags:
+      - Scheduled Jobs
+      summary: Inspect a scheduled job (Admin)
+      operationId: get_job_api_admin_jobs__job_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/jobs/{job_id}/retry:
+    post:
+      tags:
+      - Scheduled Jobs
+      summary: Retry a failed scheduled job (Admin)
+      operationId: retry_job_api_admin_jobs__job_id__retry_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /:
+    get:
+      tags:
+      - Health
+      summary: Root
+      operationId: root__get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /health/live:
+    get:
+      tags:
+      - Health
+      summary: Health
+      operationId: health_health_live_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /health:
+    get:
+      tags:
+      - Health
+      summary: Health
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /health/ready:
+    get:
+      tags:
+      - Health
+      summary: Ready
+      operationId: ready_health_ready_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /ready:
+    get:
+      tags:
+      - Health
+      summary: Ready
+      operationId: ready_ready_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+components:
+  schemas:
+    AdminUserCreateIn:
+      properties:
+        email:
+          type: string
+          format: email
+          title: Email
+        password:
+          type: string
+          maxLength: 128
+          minLength: 10
+          title: Password
+        full_name:
+          type: string
+          maxLength: 120
+          minLength: 2
+          title: Full Name
+        role:
+          type: string
+          enum:
+          - restaurant
+          - rider
+          - admin
+          title: Role
+        restaurant_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Restaurant Name
+        restaurant_lat:
+          anyOf:
+          - type: number
+            maximum: 90.0
+            minimum: -90.0
+          - type: 'null'
+          title: Restaurant Lat
+        restaurant_lng:
+          anyOf:
+          - type: number
+            maximum: 180.0
+            minimum: -180.0
+          - type: 'null'
+          title: Restaurant Lng
+        rider_capacity:
+          type: integer
+          maximum: 5.0
+          minimum: 1.0
+          title: Rider Capacity
+          default: 2
+      type: object
+      required:
+      - email
+      - password
+      - full_name
+      - role
+      title: AdminUserCreateIn
+    AuthOut:
+      properties:
+        access_token:
+          type: string
+          title: Access Token
+        token_type:
+          type: string
+          title: Token Type
+          default: bearer
+        expires_in:
+          type: integer
+          title: Expires In
+        user:
+          $ref: '#/components/schemas/UserOut'
+      type: object
+      required:
+      - access_token
+      - expires_in
+      - user
+      title: AuthOut
+    EvalActorsIn:
+      properties:
+        riders:
+          type: integer
+          maximum: 500.0
+          minimum: 0.0
+          title: Riders
+        restaurants:
+          type: integer
+          maximum: 100.0
+          minimum: 0.0
+          title: Restaurants
+        customers:
+          type: integer
+          maximum: 1000.0
+          minimum: 0.0
+          title: Customers
+        near:
+          additionalProperties:
+            type: number
+          type: object
+          title: Near
+        rider_capacity:
+          type: integer
+          maximum: 5.0
+          minimum: 1.0
+          title: Rider Capacity
+          default: 2
+      type: object
+      required:
+      - riders
+      - restaurants
+      - customers
+      - near
+      title: EvalActorsIn
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    LocationIn:
+      properties:
+        lat:
+          type: number
+          maximum: 90.0
+          minimum: -90.0
+          title: Lat
+        lng:
+          type: number
+          maximum: 180.0
+          minimum: -180.0
+          title: Lng
+        heading:
+          anyOf:
+          - type: number
+            exclusiveMaximum: 360.0
+            minimum: 0.0
+          - type: 'null'
+          title: Heading
+        speed_kmh:
+          anyOf:
+          - type: number
+            maximum: 200.0
+            minimum: 0.0
+          - type: 'null'
+          title: Speed Kmh
+      type: object
+      required:
+      - lat
+      - lng
+      title: LocationIn
+    LoginIn:
+      properties:
+        email:
+          type: string
+          format: email
+          title: Email
+        password:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Password
+      type: object
+      required:
+      - email
+      - password
+      title: LoginIn
+    OrderCreateIn:
+      properties:
+        restaurant_id:
+          type: string
+          title: Restaurant Id
+        items:
+          items:
+            $ref: '#/components/schemas/OrderItemIn'
+          type: array
+          maxItems: 30
+          minItems: 1
+          title: Items
+        delivery_lat:
+          type: number
+          maximum: 90.0
+          minimum: -90.0
+          title: Delivery Lat
+        delivery_lng:
+          type: number
+          maximum: 180.0
+          minimum: -180.0
+          title: Delivery Lng
+        delivery_fee_paise:
+          anyOf:
+          - type: integer
+            maximum: 100000.0
+            minimum: 0.0
+          - type: 'null'
+          title: Delivery Fee Paise
+        customer_note:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Customer Note
+      type: object
+      required:
+      - restaurant_id
+      - items
+      - delivery_lat
+      - delivery_lng
+      title: OrderCreateIn
+    OrderItemIn:
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Name
+        quantity:
+          type: integer
+          maximum: 50.0
+          minimum: 1.0
+          title: Quantity
+        unit_price_paise:
+          type: integer
+          maximum: 2000000.0
+          minimum: 1.0
+          title: Unit Price Paise
+      type: object
+      required:
+      - name
+      - quantity
+      - unit_price_paise
+      title: OrderItemIn
+    OrderStatusIn:
+      properties:
+        status:
+          type: string
+          enum:
+          - ACCEPTED
+          - READY
+          - PICKED_UP
+          - DELIVERED
+          - CANCELLED
+          title: Status
+      type: object
+      required:
+      - status
+      title: OrderStatusIn
+    RazorpayOrderIn:
+      properties:
+        order_id:
+          type: string
+          title: Order Id
+      type: object
+      required:
+      - order_id
+      title: RazorpayOrderIn
+    SignupIn:
+      properties:
+        email:
+          type: string
+          format: email
+          title: Email
+        password:
+          type: string
+          maxLength: 128
+          minLength: 10
+          title: Password
+        full_name:
+          type: string
+          maxLength: 120
+          minLength: 2
+          title: Full Name
+        role:
+          type: string
+          const: customer
+          title: Role
+          default: customer
+      type: object
+      required:
+      - email
+      - password
+      - full_name
+      title: SignupIn
+    SupportAskIn:
+      properties:
+        order_id:
+          type: string
+          title: Order Id
+        question:
+          type: string
+          maxLength: 1000
+          minLength: 3
+          title: Question
+      type: object
+      required:
+      - order_id
+      - question
+      title: SupportAskIn
+    UserOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        email:
+          type: string
+          title: Email
+        full_name:
+          type: string
+          title: Full Name
+        role:
+          type: string
+          title: Role
+      type: object
+      required:
+      - id
+      - email
+      - full_name
+      - role
+      title: UserOut
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      scheme: bearer

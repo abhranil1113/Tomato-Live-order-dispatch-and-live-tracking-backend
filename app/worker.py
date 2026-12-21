@@ -84,6 +84,7 @@ def run() -> None:
     logger.info("Tomato Live dispatch worker started")
     last_sweep = 0.0
     last_presence_cleanup = 0.0
+    last_scheduled_poll = 0.0
     while not shutdown.is_set():
         try:
             relay_outbox(settings.worker_batch_size)
@@ -99,6 +100,15 @@ def run() -> None:
                 if expired or recovered:
                     logger.info("Recovery sweep: expired=%s recovered=%s", expired, recovered)
                 last_sweep = time.monotonic()
+            if time.monotonic() - last_scheduled_poll >= settings.scheduled_job_poll_seconds:
+                try:
+                    from app.services.scheduler import process_due_scheduled_jobs
+                    ran = process_due_scheduled_jobs(settings.scheduled_job_batch_size)
+                    if ran:
+                        logger.info("Processed %s scheduled job(s)", ran)
+                except Exception:
+                    logger.exception("Scheduled job processing error; dispatch worker continues")
+                last_scheduled_poll = time.monotonic()
             item = get_redis().brpop(key("jobs:queue"), timeout=max(1, int(settings.worker_poll_seconds)))
             if item:
                 _process(item[1])

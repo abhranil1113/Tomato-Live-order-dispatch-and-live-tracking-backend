@@ -44,6 +44,23 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = 1.0
     worker_batch_size: int = 100
 
+    notification_reminder_minutes: str = "3,5,7,10"
+    notification_retention_days: int = 30
+    notification_max_retries: int = 3
+    notification_retry_backoff_seconds: int = 30
+    scheduled_job_poll_seconds: float = 5.0
+    scheduled_job_batch_size: int = 50
+    sse_heartbeat_seconds: int = 15
+
+    @property
+    def reminder_minute_offsets(self) -> list[int]:
+        values = []
+        for part in self.notification_reminder_minutes.split(","):
+            part = part.strip()
+            if part.isdigit() and int(part) > 0:
+                values.append(int(part))
+        return values or [3, 5, 7, 10]
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
