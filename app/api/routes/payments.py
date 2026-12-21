@@ -53,12 +53,34 @@ async def mock_payment_webhook(request: Request, x_signature: str | None = Heade
         raise HTTPException(status_code=409, detail="Webhook amount does not match the order total")
 
     db.add(PaymentWebhookEvent(id=event_id, event_type=event_type, order_id=order_id, payload_sha256=payload_hash))
+    now = datetime.now(timezone.utc)
+    if order.status == "CANCELLED":
+        payment.status = "REFUND_REQUIRED"
+        payment.provider = "mock"
+        payment.provider_payment_id = event_id
+        payment.updated_at = now
+        order.payment_status = "REFUND_REQUIRED"
+        order.updated_at = now
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Webhook event has already been processed") from exc
+        publish_order_event(order.id, {"type": "payment.refund_required", "order_id": order.id})
+        return {
+            "received": True,
+            "event_id": event_id,
+            "payment_status": "REFUND_REQUIRED",
+            "order_status": order.status,
+            "reconciliation": "refund_required",
+        }
+
     payment.status = "SUCCEEDED"
     payment.provider = "mock"
     payment.provider_payment_id = event_id
-    payment.updated_at = datetime.now(timezone.utc)
+    payment.updated_at = now
     order.payment_status = "SUCCEEDED"
-    order.updated_at = datetime.now(timezone.utc)
+    order.updated_at = now
     try:
         db.commit()
     except IntegrityError as exc:
@@ -73,26 +95,50 @@ async def create_razorpay_order(payload: RazorpayOrderIn, user: User = Depends(g
     order = db.get(Order, payload.order_id)
     if not order or order.customer_id != user.id:
         raise HTTPException(status_code=404, detail="Order not found")
+    if order.status == "CANCELLED":
+        raise HTTPException(status_code=409, detail="Cannot create payment for a cancelled order")
     if not settings.razorpay_key_id or not settings.razorpay_key_secret:
         raise HTTPException(status_code=503, detail="Razorpay credentials are not configured")
-    payment = db.scalar(select(Payment).where(Payment.order_id == order.id).with_for_update())
+    payment = db.scalar(select(Payment).where(Payment.order_id == order.id))
     if not payment:
         raise HTTPException(status_code=404, detail="Payment record not found")
     if payment.status == "SUCCEEDED":
         raise HTTPException(status_code=409, detail="Order is already paid")
+    if payment.provider_order_id and payment.status == "CREATED":
+        return {
+            "key_id": settings.razorpay_key_id,
+            "razorpay_order_id": payment.provider_order_id,
+            "amount": order.total_paise,
+            "currency": "INR",
+            "internal_order_id": order.id,
+        }
+    total_paise = order.total_paise
+    order_id = order.id
+    # Release DB transaction before external HTTP call so no row lock is held over the network.
+    db.rollback()
 
     async with httpx.AsyncClient(timeout=15) as client:
         response = await client.post(
             f"{settings.razorpay_base_url.rstrip('/')}/orders",
             auth=(settings.razorpay_key_id, settings.razorpay_key_secret),
-            json={"amount": order.total_paise, "currency": "INR", "receipt": order.id},
+            json={"amount": total_paise, "currency": "INR", "receipt": order_id},
         )
     if response.status_code >= 400:
         raise HTTPException(status_code=502, detail="Razorpay could not create an order")
     provider_order = response.json()
+
+    order = db.scalar(select(Order).where(Order.id == order_id).with_for_update())
+    payment = db.scalar(select(Payment).where(Payment.order_id == order_id).with_for_update())
+    if not order or not payment:
+        raise HTTPException(status_code=404, detail="Order or payment record not found")
+    if order.status == "CANCELLED":
+        raise HTTPException(status_code=409, detail="Order was cancelled during payment creation")
+    if payment.status == "SUCCEEDED":
+        raise HTTPException(status_code=409, detail="Order is already paid")
     payment.provider = "razorpay"
     payment.provider_order_id = provider_order["id"]
     payment.status = "CREATED"
+    payment.updated_at = datetime.now(timezone.utc)
     db.commit()
     return {
         "key_id": settings.razorpay_key_id,

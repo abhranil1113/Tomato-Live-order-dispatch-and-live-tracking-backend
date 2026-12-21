@@ -55,3 +55,27 @@ def root():
 @app.get("/health", tags=["Health"])
 def health():
     return {"status": "ok", "service": "tomato-live-api"}
+
+
+@app.get("/ready", tags=["Health"])
+def ready():
+    from fastapi.responses import JSONResponse
+    from sqlalchemy import text
+
+    from app.core.database import SessionLocal
+    from app.core.redis_client import get_redis
+
+    checks = {"database": "ok", "redis": "ok"}
+    status_code = 200
+    try:
+        with SessionLocal() as db:
+            db.execute(text("SELECT 1"))
+    except Exception:
+        checks["database"] = "unavailable"
+        status_code = 503
+    try:
+        get_redis().ping()
+    except Exception:
+        checks["redis"] = "unavailable"
+        status_code = 503
+    return JSONResponse(status_code=status_code, content={"status": "ok" if status_code == 200 else "degraded", "checks": checks})

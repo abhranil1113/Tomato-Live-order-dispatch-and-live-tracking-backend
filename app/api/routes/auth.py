@@ -36,20 +36,9 @@ def signup(payload: SignupIn, request: Request, db: Session = Depends(get_db)):
         email=normalized_email,
         full_name=payload.full_name.strip(),
         password_hash=hash_password(payload.password),
-        role=payload.role,
+        role="customer",
     )
     db.add(user)
-    db.flush()
-    if payload.role == "rider":
-        db.add(Rider(id=user.id, capacity=payload.rider_capacity, is_available=True))
-    elif payload.role == "restaurant":
-        db.add(Restaurant(
-            id=user.id,
-            name=payload.restaurant_name.strip(),
-            lat=payload.restaurant_lat,
-            lng=payload.restaurant_lng,
-            is_active=True,
-        ))
     try:
         db.commit()
     except IntegrityError as exc:

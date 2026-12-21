@@ -209,27 +209,51 @@ def track_order(order_id: str, token: str = Query(..., min_length=20), last_even
             raise HTTPException(status_code=404, detail="Order not found")
 
     def event_stream():
+        from app.core.redis_client import get_redis, key as redis_key
+
         previous = None
         sequence = int(last_event_id) if last_event_id and last_event_id.isdigit() else 0
-        # Vercel functions have a finite request duration. Clients reconnect with
-        # a fresh short-lived tracking token; Last-Event-ID is accepted for clients.
-        for _ in range(25):
-            with SessionLocal() as db:
-                order = db.get(Order, order_id)
-                if not order:
-                    yield "event: error\ndata: {\"message\":\"Order not found\"}\n\n"
+        pubsub = None
+        try:
+            pubsub = get_redis().pubsub(ignore_subscribe_messages=True)
+            pubsub.subscribe(redis_key(f"tracking:order:{order_id}"))
+        except Exception:
+            pubsub = None
+
+        try:
+            # Vercel functions have a finite request duration. Clients reconnect with
+            # a fresh short-lived tracking token; Last-Event-ID is accepted for clients.
+            for _ in range(25):
+                with SessionLocal() as db:
+                    order = db.get(Order, order_id)
+                    if not order:
+                        yield "event: error\ndata: {\"message\":\"Order not found\"}\n\n"
+                        return
+                    snapshot = build_order_snapshot(db, order)
+                encoded = json.dumps(snapshot, separators=(",", ":"), default=str)
+                if encoded != previous:
+                    sequence += 1
+                    yield f"id: {sequence}\nevent: order.update\ndata: {encoded}\n\n"
+                    previous = encoded
+                else:
+                    yield ": keep-alive\n\n"
+                if order.status in {"DELIVERED", "CANCELLED"}:
                     return
-                snapshot = build_order_snapshot(db, order)
-            encoded = json.dumps(snapshot, separators=(",", ":"), default=str)
-            if encoded != previous:
-                sequence += 1
-                yield f"id: {sequence}\nevent: order.update\ndata: {encoded}\n\n"
-                previous = encoded
-            else:
-                yield ": keep-alive\n\n"
-            if order.status in {"DELIVERED", "CANCELLED"}:
-                return
-            time.sleep(2)
+                if pubsub is not None:
+                    try:
+                        # Wake immediately on Redis Pub/Sub events; fall back to 2s snapshot refresh.
+                        pubsub.get_message(timeout=2.0)
+                    except Exception:
+                        time.sleep(2)
+                else:
+                    time.sleep(2)
+        finally:
+            if pubsub is not None:
+                try:
+                    pubsub.unsubscribe(redis_key(f"tracking:order:{order_id}"))
+                    pubsub.close()
+                except Exception:
+                    pass
 
     return StreamingResponse(
         event_stream(),

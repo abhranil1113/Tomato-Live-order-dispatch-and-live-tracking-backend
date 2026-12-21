@@ -7,18 +7,7 @@ class SignupIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=10, max_length=128)
     full_name: str = Field(min_length=2, max_length=120)
-    role: Literal["customer", "restaurant", "rider"] = "customer"
-    restaurant_name: str | None = Field(default=None, max_length=160)
-    restaurant_lat: float | None = Field(default=None, ge=-90, le=90)
-    restaurant_lng: float | None = Field(default=None, ge=-180, le=180)
-    rider_capacity: int = Field(default=2, ge=1, le=5)
-
-    @model_validator(mode="after")
-    def validate_role_fields(self):
-        if self.role == "restaurant":
-            if not self.restaurant_name or self.restaurant_lat is None or self.restaurant_lng is None:
-                raise ValueError("Restaurant signup requires restaurant_name, restaurant_lat and restaurant_lng")
-        return self
+    role: Literal["customer"] = "customer"
 
 
 class LoginIn(BaseModel):
