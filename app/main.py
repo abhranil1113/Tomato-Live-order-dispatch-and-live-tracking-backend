@@ -53,11 +53,13 @@ def root():
 
 
 @app.get("/health", tags=["Health"])
+@app.get("/health/live", tags=["Health"])
 def health():
     return {"status": "ok", "service": "tomato-live-api"}
 
 
 @app.get("/ready", tags=["Health"])
+@app.get("/health/ready", tags=["Health"])
 def ready():
     from fastapi.responses import JSONResponse
     from sqlalchemy import text

@@ -172,9 +172,21 @@ async def razorpay_webhook(request: Request, x_razorpay_signature: str | None = 
     if int(entity.get("amount", -1)) != order.total_paise:
         raise HTTPException(status_code=409, detail="Razorpay amount mismatch")
     db.add(PaymentWebhookEvent(id=event_id, event_type=event_type, order_id=order.id, payload_sha256=hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()))
+    now = datetime.now(timezone.utc)
+    if order.status == "CANCELLED":
+        payment.status = "REFUND_REQUIRED"
+        payment.provider_payment_id = entity.get("id")
+        payment.updated_at = now
+        order.payment_status = "REFUND_REQUIRED"
+        order.updated_at = now
+        db.commit()
+        publish_order_event(order.id, {"type": "payment.refund_required", "order_id": order.id})
+        return {"received": True, "order_id": order.id, "payment_status": "REFUND_REQUIRED", "reconciliation": "refund_required"}
     payment.status = "SUCCEEDED"
     payment.provider_payment_id = entity.get("id")
+    payment.updated_at = now
     order.payment_status = "SUCCEEDED"
+    order.updated_at = now
     db.commit()
     publish_order_event(order.id, {"type": "payment.succeeded", "order_id": order.id})
     return {"received": True, "order_id": order.id, "payment_status": "SUCCEEDED"}

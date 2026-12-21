@@ -42,6 +42,7 @@ class PaymentStatus(str, enum.Enum):
     CREATED = "CREATED"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
+    REFUND_REQUIRED = "REFUND_REQUIRED"
 
 
 class OfferStatus(str, enum.Enum):
