@@ -200,6 +200,9 @@ def update_order_status(
         })
     db.commit()
     db.refresh(order)
+    if target in {"DELIVERED", "CANCELLED"} and order.assigned_rider_id:
+        from app.services.locations import invalidate_rider_active_orders_cache
+        invalidate_rider_active_orders_cache(order.assigned_rider_id)
     event = {"type": "order.status", "order_id": order.id, "from": old_status, "status": target, "at": now.isoformat()}
     publish_order_event(order.id, event)
     if target in {"DELIVERED", "CANCELLED"}:

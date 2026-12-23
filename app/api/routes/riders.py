@@ -118,6 +118,8 @@ def accept_offer(rider_id: str, offer_id: str, user: User = Depends(get_current_
         commit=False,
     )
     db.commit()
+    from app.services.locations import invalidate_rider_active_orders_cache
+    invalidate_rider_active_orders_cache(rider_id)
     publish_order_event(order.id, {
         "type": "dispatch.offer_accepted",
         "order_id": order.id,

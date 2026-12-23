@@ -44,11 +44,40 @@ def ingest_rider_location(db: Session, rider_id: str, lat: float, lng: float, he
             client.set(key(f"rider:location-persisted:{rider_id}"), now.timestamp(), ex=settings.location_db_persist_seconds * 2)
 
     # Notify tracking sessions for active orders assigned to this rider.
-    client.publish(
-        key("tracking:events"),
-        __import__("json").dumps({"type": "rider.location", "rider_id": rider_id, "lat": lat, "lng": lng, "at": now.isoformat()}),
-    )
+    # Cache active order IDs in Redis for 30s to avoid hitting PostgreSQL on every 5s ping.
+    active_cache_key = key(f"rider:active_orders:{rider_id}")
+    cached_orders = client.get(active_cache_key)
+    if cached_orders is not None:
+        active_order_ids = [oid for oid in cached_orders.split(",") if oid]
+    else:
+        from sqlalchemy import select
+        from app.models import Order
+
+        active_order_ids = db.scalars(
+            select(Order.id).where(
+                Order.assigned_rider_id == rider_id,
+                Order.status.in_(["READY", "PICKED_UP"]),
+            )
+        ).all()
+        client.set(active_cache_key, ",".join(active_order_ids), ex=30)
+
+    if active_order_ids:
+        payload_json = __import__("json").dumps(
+            {"type": "rider.location", "rider_id": rider_id, "lat": lat, "lng": lng, "at": now.isoformat()}
+        )
+        for order_id in active_order_ids:
+            client.publish(key(f"tracking:order:{order_id}"), payload_json)
     return {"rider_id": rider_id, "lat": lat, "lng": lng, "recorded_at": now.isoformat()}
+
+
+def invalidate_rider_active_orders_cache(rider_id: str | None) -> None:
+    """Invalidate the cached active-order list for a rider after assignment or completion."""
+    if not rider_id:
+        return
+    try:
+        get_redis().delete(key(f"rider:active_orders:{rider_id}"))
+    except RedisError:
+        return
 
 
 def get_rider_location(rider_id: str) -> dict | None:
